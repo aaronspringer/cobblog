@@ -91,7 +91,8 @@ body.dragging #drop{display:grid}
 .meta div{overflow-wrap:anywhere}
 .swd{display:inline-block;width:14px;height:0;border-top:2px dashed;margin-right:6px;vertical-align:3px}
 tr.rowB td{color:var(--muted)}tr.rowB td.num{color:var(--ink)}
-.d-up{color:var(--accent)}
+.cmp .tog{white-space:nowrap;font-weight:600}.tog input{flex:none;width:20px;height:20px;accent-color:var(--accent);margin:0}.cmp .tog .hint{flex:none;font-weight:400}
+.cmp.off>:not(.tog){opacity:.45}
 </style>
 </head>
 <body>
@@ -107,7 +108,7 @@ tr.rowB td{color:var(--muted)}tr.rowB td.num{color:var(--ink)}
   <aside>
     <div class="presets" id="presets"></div>
     <input type="search" id="q" placeholder="Filter channels" aria-label="Filter channels">
-    <p class="hint">Tick a channel to plot it. The number picks which chart it sits on; same number overlays. When comparing, log B is drawn dashed in the same colour.</p>
+    <p class="hint">Tick a channel to plot it. The number picks which chart it sits on; same number overlays. When comparing, log B is drawn dashed in its own colour; click a legend entry to hide one line.</p>
     <ul id="chans"></ul>
   </aside>
   <section class="charts">
@@ -117,6 +118,7 @@ tr.rowB td{color:var(--muted)}tr.rowB td.num{color:var(--ink)}
       <button id="clear" type="button">Clear all</button>
     </div>
     <div class="cmp" id="cmp" hidden>
+      <label class="tog"><input type="checkbox" id="showB" checked>Show log B <span class="hint">(key B)</span></label>
       <label for="off"><span class="tag tagB">B</span>shift (s)</label>
       <input type="number" id="off" step="0.05" value="0">
       <button id="align" type="button" title="Line up the first full-throttle moment of each log">Auto-align</button>
@@ -148,7 +150,7 @@ const PRESETS={
   'Driver':['RPM','Accel Position','Throttle Pos','Vehicle Speed','Gear Position']};
 const PANE_OF={'RPM':1,'Accel Position':2,'Throttle Pos':2,'Vehicle Speed':3,'Gear Position':3,'Ignition Timing':2,'Feedback Knock':1,'Fine Knock Learn':1,'Dyn Adv Mult':3,'Boost':1,'Target Boost Final Rel':1,'Wastegate Pos Actual':2,'Wastegate Pos Comm Final':2,'TD Boost Error':3,'AF Sens 1 Ratio':1,'Comm Fuel Final':1,'AF Correction 1':2,'AF Learning 1':2,'Inj Duty Cycle':3};
 const BOM=String.fromCharCode(0xFEFF), BAD=new RegExp(String.fromCharCode(0xFFFD)+'|'+String.fromCharCode(0xC2,0xB0),'g');
-let log=null, logB=null, off=0, sel=new Map(), plots=[], syncing=false, range=null, merged=null;
+let showB=true, log=null, logB=null, off=0, sel=new Map(), plots=[], syncing=false, range=null, merged=null;
 const sync=uPlot.sync('cobb');
 
 function decode(buf){
@@ -178,6 +180,7 @@ function parse(text,name){
 }
 const colIn=(L,n)=>L&&L.cols.find(c=>c.name===n);
 const col=n=>colIn(log,n);
+const B=()=>showB?logB:null;
 const fmt=(c,v)=>{if(v==null||!Number.isFinite(v))return '–';if(c.onoff)return v?'on':'off';if(c.cats)return c.cats[v]??v;const a=Math.abs(v);return a>=1000?v.toFixed(0):a>=100?v.toFixed(1):a>=10?v.toFixed(2):v.toFixed(3).replace(/0$/,'')};
 const unitTxt=c=>c.unit&&c.unit!==c.name?' '+c.unit:'';
 
@@ -194,7 +197,7 @@ function renderAll(){renderMeta();renderFacts();renderList();build()}
 function renderMeta(){
   const line=(L,t)=>`<div><span class="tag ${t==='A'?'tagA':'tagB'}">${t}</span><b>${esc(L.name)}</b> · ${L.rows.toLocaleString()} samples · ${L.dur.toFixed(1)} s · ${L.cols.length} channels${L.info?' · '+esc(L.info.replace(/\]\[/g,'] [')):''}</div>`;
   $('meta').innerHTML=log?line(log,'A')+(logB?line(logB,'B'):''):'No log loaded.';
-  $('cmp').hidden=!logB;
+  $('cmp').hidden=!logB;$('cmp').classList.toggle('off',!showB);$('showB').checked=showB;
 }
 function applyPreset(p,quiet){sel=new Map();for(const n of PRESETS[p])if(col(n))sel.set(n,PANE_OF[n]||1);if(!quiet){save();renderList();build()}}
 function save(){try{localStorage.setItem('cobb-sel',JSON.stringify([...sel]))}catch(e){}}
@@ -236,7 +239,7 @@ function renderFacts(){
   const mk=L=>{const b=colIn(L,'Boost');return b?i=>b.data[i]>8:null};
   const out=[];
   for(const [label,n,fn,boosted,cls] of F){const r=findExt(log,n,fn,boosted?mk(log):null);if(!r)continue;
-    const rb=logB&&findExt(logB,n,fn,boosted?mk(logB):null);
+    const rb=B()&&findExt(logB,n,fn,boosted?mk(logB):null);
     out.push(`<button class="fact ${cls(r.v)}" data-t="${r.t}" data-n="${esc(n)}" type="button" title="Jump to this moment"><small>${esc(label)}</small><span class="num">${esc(fmt(r.c,r.v))}<span style="font-size:14px;font-weight:500">${esc(unitTxt(r.c))}</span></span><em>at ${r.t.toFixed(2)} s</em>${rb?`<span class="b">B <b>${esc(fmt(rb.c,rb.v))}</b> at ${(rb.t+off).toFixed(2)} s</span>`:''}</button>`)}
   $('facts').innerHTML=out.join('');$('facts').hidden=!out.length;
 }
@@ -251,7 +254,7 @@ function renderList(){
     const noB=logB&&!colIn(logB,c.name)?' · not in B':'';
     return `<li class="${on?'on':''}"><input type="checkbox" id="c${i}" data-i="${i}"${on?' checked':''}><label for="c${i}" class="${c.flat?'flat':''}">${on?`<span class="sw" style="background:${colorOf.get(c.name)}"></span>`:''}${esc(c.name)} <i>${esc(c.unit)}${c.flat?' · constant':''}${noB}</i></label><select data-i="${i}" aria-label="Chart for ${esc(c.name)}">${opts}</select></li>`}).join('');
 }
-function colorMap(){const m=new Map(),cnt={};for(const [n,p] of [...sel].sort((a,b)=>a[1]-b[1])){cnt[p]=cnt[p]||0;m.set(n,COLORS[cnt[p]++%COLORS.length])}return m}
+function colorMap(){const m=new Map(),cnt={};for(const [n,p] of [...sel].sort((a,b)=>a[1]-b[1])){cnt[p]=cnt[p]||0;m.set(n,COLORS[cnt[p]++%COLORS.length]);if(colIn(B(),n))m.set('B:'+n,COLORS[cnt[p]++%COLORS.length])}return m}
 function themeColor(v){const e=document.createElement('span');e.style.color=`var(${v})`;document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c}
 
 function build(){
@@ -276,11 +279,11 @@ function build(){
       scales[s]={auto:true,range:(u,mn,mx)=>{if(mn===mx){return [mn-1,mx+1]}const pad=(mx-mn)*0.06;return [mn-pad,mx+pad]}};
       if(side){axes.push({scale:s,side,stroke:colorOf.get(c.name),grid:{show:side===3,stroke:grid,width:1},ticks:{stroke:grid},size:56,values:(u,v)=>v.map(x=>c.onoff?(x===1?'on':x===0?'off':''):+x.toFixed(3))});side=side===3?1:0}}
     const series=[{label:'Time',value:(u,v)=>v==null?'–':v.toFixed(3)+' s'}],data=[M.x];
-    const mkS=(c,lab,dash)=>({label:lab,scale:scaleOf(c),stroke:colorOf.get(c.name),width:dash?1.4:1.6,dash,spanGaps:false,paths:c.onoff||c.cats?uPlot.paths.stepped({align:1}):undefined,points:{show:false},value:(u,v)=>fmt(c,v)});
+    const mkS=(c,lab,dash)=>({label:lab,scale:scaleOf(c),stroke:colorOf.get((dash?'B:':'')+c.name),width:dash?1.4:1.6,dash,spanGaps:false,paths:c.onoff||c.cats?uPlot.paths.stepped({align:1}):undefined,points:{show:false},value:(u,v)=>fmt(c,v)});
     for(const c of cs){
       const lab=c.name+(c.unit?` (${c.unit})`:'');
-      series.push(mkS(c,logB?'A '+lab:lab));data.push(spread(c.data,M.ia));
-      const cb=colIn(logB,c.name);
+      series.push(mkS(c,B()?'A '+lab:lab));data.push(spread(c.data,M.ia));
+      const cb=colIn(B(),c.name);
       if(cb){series.push(mkS(c,'B '+lab,[6,4]));data.push(spread(cb.data,M.ib))}
     }
     const u=new uPlot({width:el.clientWidth||600,height:H,scales,axes,series,
@@ -304,13 +307,13 @@ function stats(){
   const M=getMerged(),x=M.x,[a,b]=range||[x[0],x[x.length-1]];
   const colorOf=colorMap();
   const cells=(c,r)=>r?`<td class="num">${esc(fmt(c,r.mn))}</td><td>${r.tmn.toFixed(2)} s</td><td class="num">${esc(fmt(c,r.mx))}</td><td>${r.tmx.toFixed(2)} s</td><td class="num">${esc(c.cats?'–':fmt(c,r.avg))}</td>`:'<td>–</td><td></td><td>–</td><td></td><td>–</td>';
-  const rows=[...sel].sort((p,q)=>p[1]-q[1]).map(([n])=>{const c=col(n),cb=colIn(logB,n),clr=colorOf.get(n);
+  const rows=[...sel].sort((p,q)=>p[1]-q[1]).map(([n])=>{const c=col(n),cb=colIn(B(),n),clr=colorOf.get(n);
     const ra=rangeStats(log,c,a,b,0);
-    let h=`<tr><td><span class="sw" style="background:${clr}"></span>${logB?'<span class="tag tagA">A</span>':''}${esc(n)} <span style="color:var(--muted)">${esc(c.unit)}</span></td>${cells(c,ra)}${logB?'<td></td>':''}</tr>`;
+    let h=`<tr><td><span class="sw" style="background:${clr}"></span>${B()?'<span class="tag tagA">A</span>':''}${esc(n)} <span style="color:var(--muted)">${esc(c.unit)}</span></td>${cells(c,ra)}${B()?'<td></td>':''}</tr>`;
     if(cb){const rb=rangeStats(logB,cb,a,b,off);const d=ra&&rb&&!c.cats?rb.avg-ra.avg:null;
-      h+=`<tr class="rowB"><td><span class="swd" style="color:${clr}"></span><span class="tag tagB">B</span>${esc(n)}</td>${cells(cb,rb)}<td class="num">${d==null?'–':(d>0?'+':'')+esc(fmt(c,d))}</td></tr>`}
+      h+=`<tr class="rowB"><td><span class="swd" style="color:${colorOf.get('B:'+n)}"></span><span class="tag tagB">B</span>${esc(n)}</td>${cells(cb,rb)}<td class="num">${d==null?'–':(d>0?'+':'')+esc(fmt(c,d))}</td></tr>`}
     return h}).join('');
-  $('stats').innerHTML=`<thead><tr><th>Channel</th><th>Min</th><th>at</th><th>Max</th><th>at</th><th>Average</th>${logB?'<th>B − A avg</th>':''}</tr></thead><tbody>${rows}</tbody>`;
+  $('stats').innerHTML=`<thead><tr><th>Channel</th><th>Min</th><th>at</th><th>Max</th><th>at</th><th>Average</th>${B()?'<th>B − A avg</th>':''}</tr></thead><tbody>${rows}</tbody>`;
   $('statsT').textContent=`Visible range: ${(+a).toFixed(2)} to ${(+b).toFixed(2)} s`;
   $('statsWrap').hidden=false;
 }
@@ -349,7 +352,10 @@ $('clear').addEventListener('click',()=>{sel=new Map();save();if(log){renderList
 $('off').addEventListener('change',e=>{const v=parseFloat(e.target.value);off=Number.isFinite(v)?v:0;$('alignNote').textContent='Shift set by hand.';merged=null;renderFacts();build()});
 $('align').addEventListener('click',()=>logB&&autoAlign(false));
 $('swap').addEventListener('click',()=>{if(!logB)return;const a=log;log=logB;logB=a;off=-off;$('off').value=off;merged=null;range=null;for(const n of [...sel.keys()])if(!col(n))sel.delete(n);renderAll()});
-$('rmB').addEventListener('click',()=>{logB=null;off=0;merged=null;range=null;renderAll()});
+const setShowB=v=>{showB=v;renderMeta();renderFacts();build()};
+$('showB').addEventListener('change',e=>setShowB(e.target.checked));
+addEventListener('keydown',e=>{if((e.key==='b'||e.key==='B')&&logB&&!/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))setShowB(!showB)});
+$('rmB').addEventListener('click',()=>{logB=null;showB=true;off=0;merged=null;range=null;renderAll()});
 $('defBtn').addEventListener('click',loadDefaults);
 $('file').addEventListener('change',e=>{openFiles(e.target.files,'A');e.target.value=''});
 $('fileB').addEventListener('change',e=>{openFiles(e.target.files,log?'B':'A');e.target.value=''});

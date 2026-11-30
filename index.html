@@ -56,7 +56,14 @@ section.charts{padding:10px max(1.5vw,10px) 20px;display:flex;flex-direction:col
 .bar .hint{flex:1 1 200px}
 .pane{border:1px solid var(--line);border-radius:10px;padding:6px 6px 2px;position:relative}
 .pane-h{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);padding:0 4px 2px}
-.pane-h button{min-height:28px;padding:2px 8px;font-size:12px}
+.pane-h{gap:6px;justify-content:flex-start}.pane-h .pt{flex:1}
+.pane-h button{min-height:28px;padding:2px 8px;font-size:12px}.pane-h .mv{min-width:28px;padding:2px 0}.pane-h .mv:disabled{opacity:.35;cursor:default}
+.grip{width:22px;height:28px;cursor:grab;touch-action:none;border-radius:6px;background:radial-gradient(circle,var(--muted) 1.3px,transparent 1.6px) 3px 4px/7px 7px}
+.grip:hover{background-color:var(--panel)}
+.pane.dragging{animation:none;opacity:.85;box-shadow:0 8px 24px rgb(0 0 0/.25);border-color:var(--blue);z-index:3;cursor:grabbing}
+.sizer{height:10px;margin:0 -6px;cursor:ns-resize;touch-action:none;border-radius:0 0 10px 10px;position:relative}
+.sizer::after{content:"";position:absolute;left:50%;top:3px;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--line)}
+.sizer:hover::after,.pane.sizing .sizer::after{background:var(--blue)}
 .empty{border:2px dashed var(--line);border-radius:12px;padding:48px 20px;text-align:center;color:var(--muted)}
 .empty b{display:block;font-size:20px;color:var(--ink);font-family:"Barlow Semi Condensed",sans-serif}
 table{border-collapse:collapse;width:100%;font-size:14px}
@@ -113,7 +120,7 @@ tr.rowB td{color:var(--muted)}tr.rowB td.num{color:var(--ink)}
   </aside>
   <section class="charts">
     <div class="bar">
-      <p class="hint">Drag across a chart to zoom, double-click to zoom out. Cursor and zoom are shared by every chart. Drop two CSVs at once to compare them.</p>
+      <p class="hint">Drag across a chart to zoom, double-click to zoom out. Drag a chart's dotted grip to reorder it and its bottom edge to resize it. Cursor and zoom are shared by every chart. Drop two CSVs at once to compare them.</p>
       <button id="reset" type="button">Reset zoom</button>
       <button id="clear" type="button">Clear all</button>
     </div>
@@ -151,7 +158,7 @@ const PRESETS={
   'Cold start':['RPM','Throttle Pos','Accel Position','Ignition Timing','Feedback Knock','Fine Knock Learn','Dyn Adv Mult','AF Sens 1 Ratio','Comm Fuel Final','AF Correction 1','AF Learning 1','Fuel Cut','Inj PW','Fuel Pressure','Fuel Pressure Target','AVCS In Left','AVCS Exh Left','Calculated Load','MAF Freq','Man Abs Press','Coolant Temp','Oil Temp','Catalyst Temp','Battery Volts']};
 const PANE_OF={'RPM':1,'Throttle Pos':1,'Accel Position':1,'Vehicle Speed':3,'Gear Position':3,'Ignition Timing':2,'Feedback Knock':2,'Fine Knock Learn':2,'Dyn Adv Mult':2,'Boost':1,'Target Boost Final Rel':1,'Wastegate Pos Actual':2,'Wastegate Pos Comm Final':2,'TD Boost Error':3,'AF Sens 1 Ratio':3,'Comm Fuel Final':3,'AF Correction 1':3,'AF Learning 1':3,'Inj Duty Cycle':4,'Fuel Cut':4,'Inj PW':4,'Fuel Pressure':4,'Fuel Pressure Target':4,'AVCS In Left':5,'AVCS Exh Left':5,'Calculated Load':5,'MAF Freq':5,'Man Abs Press':5,'Coolant Temp':6,'Oil Temp':6,'Catalyst Temp':6,'Battery Volts':6};
 const BOM=String.fromCharCode(0xFEFF), BAD=new RegExp(String.fromCharCode(0xFFFD)+'|'+String.fromCharCode(0xC2,0xB0),'g');
-let showB=true, log=null, logB=null, off=0, sel=new Map(), plots=[], syncing=false, range=null, merged=null;
+let heights=new Map(), showB=true, log=null, logB=null, off=0, sel=new Map(), plots=[], syncing=false, range=null, merged=null;
 const sync=uPlot.sync('cobb');
 
 function decode(buf){
@@ -201,7 +208,12 @@ function renderMeta(){
   $('cmp').hidden=!logB;$('cmp').classList.toggle('off',!showB);$('showB').checked=showB;
 }
 function applyPreset(p,quiet){sel=new Map();for(const n of PRESETS[p])if(col(n))sel.set(n,PANE_OF[n]||1);if(!quiet){save();renderList();build()}}
-function save(){try{localStorage.setItem('cobb-sel',JSON.stringify([...sel]))}catch(e){}}
+function save(){try{localStorage.setItem('cobb-sel',JSON.stringify([...sel]));localStorage.setItem('cobb-h',JSON.stringify([...heights]))}catch(e){}}
+try{heights=new Map(JSON.parse(localStorage.getItem('cobb-h')||'[]'))}catch(e){}
+// Renumber charts so their numbers always follow the on-screen order: order[i] is the old number now shown at position i+1.
+function renumber(order){const m=new Map(order.map((k,i)=>[k,i+1]));const h=new Map();
+  for(const [n,p] of sel)sel.set(n,m.get(p));for(const [k,v] of heights)if(m.has(k))h.set(m.get(k),v);heights=h}
+function compact(){renumber([...new Set(sel.values())].sort((a,b)=>a-b))}
 
 function firstAt(L,names,thr){for(const n of names){const c=colIn(L,n);if(!c)continue;const i=c.data.findIndex(v=>v!=null&&v>=thr);if(i>=0)return L.time[i]}return null}
 function autoAlign(quiet){
@@ -262,6 +274,7 @@ function build(){
   for(const p of plots)p.destroy();plots=[];
   const host=$('panes');host.innerHTML='';
   if(!log)return;
+  compact();save();
   const groups=new Map();for(const [n,p] of sel){if(!groups.has(p))groups.set(p,[]);groups.get(p).push(col(n))}
   const keys=[...groups.keys()].sort((a,b)=>a-b);
   if(!keys.length){host.innerHTML='<div class="empty"><b>Nothing plotted</b>Tick a channel on the left or pick a preset.</div>';$('statsWrap').hidden=true;return}
@@ -270,7 +283,8 @@ function build(){
   for(const k of keys){
     const cs=groups.get(k);
     const box=document.createElement('div');box.className='pane';
-    box.innerHTML=`<div class="pane-h"><span>Chart ${k}</span><button type="button" data-rm="${k}">Remove chart</button></div><div class="plot"></div>`;
+    box.dataset.k=k;
+    box.innerHTML=`<div class="pane-h"><span class="grip" title="Drag to reorder" aria-hidden="true"></span><span class="pt">Chart ${k}</span><button type="button" class="mv" data-mv="-1" aria-label="Move chart ${k} up"${k===keys[0]?' disabled':''}>↑</button><button type="button" class="mv" data-mv="1" aria-label="Move chart ${k} down"${k===keys[keys.length-1]?' disabled':''}>↓</button><button type="button" data-rm="${k}">Remove chart</button></div><div class="plot"></div><div class="sizer" title="Drag to resize, double-click to reset" aria-hidden="true"></div>`;
     host.append(box);
     const el=box.querySelector('.plot');
     const scaleOf=c=>'s_'+(cs.filter(x=>x.unit===c.unit).length>1?c.unit:c.name);
@@ -287,13 +301,13 @@ function build(){
       const cb=colIn(B(),c.name);
       if(cb){series.push(mkS(c,'B '+lab,[6,4]));data.push(spread(cb.data,M.ib))}
     }
-    const u=new uPlot({width:el.clientWidth||600,height:H,scales,axes,series,
+    const u=new uPlot({width:el.clientWidth||600,height:heights.get(k)||H,scales,axes,series,
       cursor:{sync:{key:sync.key},drag:{x:true,y:false},points:{size:7}},
       legend:{live:true},
       hooks:{setScale:[(u,key)=>{if(key!=='x'||syncing)return;syncing=true;const {min,max}=u.scales.x;range=[min,max];for(const p of plots)if(p!==u)p.setScale('x',{min,max});syncing=false;stats()}]}
     },data,el);
-    plots.push(u);
-    new ResizeObserver(()=>{const w=el.clientWidth;if(w&&Math.abs(w-u.width)>1)u.setSize({width:w,height:H})}).observe(el);
+    plots.push(u);box._u=u;box._H=H;
+    new ResizeObserver(()=>{const w=el.clientWidth;if(w&&Math.abs(w-u.width)>1)u.setSize({width:w,height:u.height})}).observe(el);
   }
   if(range){const r=range;setTimeout(()=>zoomTo(r[0],r[1]))}
   stats();
@@ -346,6 +360,28 @@ $('chans').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)r
   if(e.target.type==='checkbox'){if(e.target.checked){const sib=e.target.closest('li').querySelector('select');sel.set(c.name,+sib.value)}else sel.delete(c.name)}
   else{sel.set(c.name,+e.target.value)}
   save();renderList();build()});
+const paneOrder=()=>[...$('panes').children].filter(x=>x.dataset.k).map(x=>+x.dataset.k);
+const reorder=o=>{if(o.every((k,i)=>k===i+1))return;renumber(o);save();renderList();build()};
+$('panes').addEventListener('click',e=>{const b=e.target.closest('[data-mv]');if(!b)return;const k=+b.closest('.pane').dataset.k,o=paneOrder(),i=o.indexOf(k),j=i+ +b.dataset.mv;if(j<0||j>=o.length)return;[o[i],o[j]]=[o[j],o[i]];reorder(o)});
+$('panes').addEventListener('dblclick',e=>{const z=e.target.closest('.sizer');if(!z)return;const box=z.closest('.pane');heights.delete(+box.dataset.k);box._u.setSize({width:box._u.width,height:box._H});save()});
+$('panes').addEventListener('pointerdown',e=>{
+  const g=e.target.closest('.grip'),z=e.target.closest('.sizer');if((!g&&!z)||e.button>0)return;
+  const box=e.target.closest('.pane'),h=g||z;e.preventDefault();try{h.setPointerCapture(e.pointerId)}catch(_){}
+  let mv,nh=null,y0=e.clientY;
+  if(z){const u=box._u,h0=u.height;box.classList.add('sizing');
+    mv=ev=>{nh=Math.max(110,Math.min(1000,Math.round(h0+ev.clientY-y0)));u.setSize({width:u.width,height:nh})}}
+  else{box.classList.add('dragging');
+    mv=ev=>{const dy=ev.clientY-y0;box.style.transform=`translateY(${dy}px)`;
+      const r=box.getBoundingClientRect(),c=(r.top+r.bottom)/2;let before=null;
+      for(const p of $('panes').children){if(p===box)continue;const q=p.getBoundingClientRect();if(c<(q.top+q.bottom)/2){before=p;break}}
+      if(before===box.nextElementSibling)return;
+      const n1=r.top-dy;$('panes').insertBefore(box,before);const n2=box.getBoundingClientRect().top-dy;
+      y0+=n2-n1;box.style.transform=`translateY(${ev.clientY-y0}px)`}}
+  const up=()=>{h.removeEventListener('pointermove',mv);h.removeEventListener('pointerup',up);h.removeEventListener('pointercancel',up);
+    if(z){box.classList.remove('sizing');if(nh)heights.set(+box.dataset.k,nh);save()}
+    else{box.classList.remove('dragging');box.style.transform='';reorder(paneOrder())}};
+  h.addEventListener('pointermove',mv);h.addEventListener('pointerup',up);h.addEventListener('pointercancel',up);
+});
 $('panes').addEventListener('click',e=>{const r=e.target.closest('[data-rm]');if(!r)return;const k=+r.dataset.rm;for(const [n,p] of [...sel])if(p===k)sel.delete(n);save();renderList();build()});
 $('facts').addEventListener('click',e=>{const f=e.target.closest('[data-t]');if(!f)return;const n=f.dataset.n;if(!sel.has(n)){sel.set(n,Math.max(0,...sel.values())+1);save();renderList();build()}const t=+f.dataset.t;setTimeout(()=>zoomTo(t-1.5,t+1.5))});
 $('reset').addEventListener('click',()=>{if(!log)return;const x=getMerged().x;zoomTo(x[0],x[x.length-1]);range=null;stats()});
